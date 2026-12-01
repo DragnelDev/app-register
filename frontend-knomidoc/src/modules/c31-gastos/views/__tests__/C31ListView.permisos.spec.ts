@@ -189,9 +189,7 @@ describe('C31ListView · importación Excel', () => {
     void confirmar!.trigger('click')
 
     expect(
-      vi.mocked(c31Service.importExcel).mock.calls.filter(
-        ([, , simular]) => simular === false,
-      ),
+      vi.mocked(c31Service.importExcel).mock.calls.filter(([, , simular]) => simular === false),
     ).toHaveLength(1)
 
     terminarImportacion({ ...vistaPrevia, simulacion: false, creados: 1 })

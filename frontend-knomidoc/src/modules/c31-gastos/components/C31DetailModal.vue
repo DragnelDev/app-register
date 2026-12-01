@@ -21,6 +21,8 @@ const props = defineProps<{
   comprobante: ComprobanteC31 | null
   /** Pestaña con la que se abre */
   tab?: 'datos' | 'pagos' | 'seguimiento' | 'adjuntos' | 'union'
+  /** Abre directamente el formulario de anulación (acción del listado) */
+  iniciarAnulacion?: boolean
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; digitalizacion: [] }>()
 
@@ -67,7 +69,14 @@ watch(
     pestana.value = props.tab ?? 'datos'
     cargarGrupo()
     cambiandoEstado.value = false
+    nuevoEstado.value = ''
+    motivo.value = ''
     errorEstado.value = ''
+    const actual = props.comprobante?.estadoFisico
+    if (props.iniciarAnulacion && actual && TRANSICIONES_MANUALES[actual]?.includes('ANULADO')) {
+      cambiandoEstado.value = true
+      nuevoEstado.value = 'ANULADO'
+    }
   },
   { immediate: true },
 )
@@ -88,6 +97,10 @@ const requiereMotivo = computed(
     nuevoEstado.value === 'OBSERVADO' ||
     nuevoEstado.value === 'NO_ENCONTRADO' ||
     nuevoEstado.value === 'ANULADO',
+)
+/** Ya llegó a Archivo (en archivo, archivado o no encontrado): su anulación lo saca de la carpeta */
+const enArchivo = computed(() =>
+  ['EN_ARCHIVO', 'ARCHIVADO', 'NO_ENCONTRADO'].includes(props.comprobante?.estadoFisico ?? ''),
 )
 const ayudaActual = computed(
   () => ESTADOS_C31.find((e) => e.value === props.comprobante?.estadoFisico)?.ayuda ?? '',
@@ -241,10 +254,30 @@ const tabs = computed(() =>
               v-model="motivo"
               type="text"
               class="w-full rounded-md border border-ink-200 bg-white px-3 py-2 text-sm dark:border-white/10 dark:bg-ink-950 dark:text-ink-100"
-              :placeholder="nuevoEstado === 'OBSERVADO' ? 'Ej: falta la firma del Director' : ''"
+              :placeholder="
+                nuevoEstado === 'OBSERVADO'
+                  ? 'Ej: falta la firma del Director'
+                  : nuevoEstado === 'ANULADO'
+                    ? 'Ej: revertido en SIGEP por error de imputación'
+                    : ''
+              "
             />
           </div>
         </div>
+        <p
+          v-if="nuevoEstado === 'ANULADO'"
+          class="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-400/10 dark:text-amber-200"
+          role="status"
+        >
+          El N° de PREV/DEV y su compromiso <strong>quedan ocupados</strong>: no se pueden volver a
+          usar.
+          <template v-if="enArchivo">
+            Como ya llegó a Archivo, se <strong>desvincula de su carpeta</strong> y conserva su N°
+            de folio.
+          </template>
+          <template v-else>Aún no llegó a Archivo: no cambia ninguna ubicación.</template>
+          Los pagos pendientes se anulan con él.
+        </p>
         <p v-if="nuevoEstado === 'ARCHIVADO'" class="text-xs text-ink-500">
           Requiere N° de folio y ubicación final cargados en la pestaña Datos.
         </p>

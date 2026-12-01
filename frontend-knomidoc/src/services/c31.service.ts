@@ -45,6 +45,15 @@ export const c31Service = {
       }))
   },
 
+  /** Siguiente N° de compromiso libre para un PREV de una gestión (1 si es el primero) */
+  siguienteCompromiso(gestion: number, numeroPreventivo: string) {
+    return apiClient
+      .get<{ compromiso: number }>(`${RESOURCE}/siguiente-compromiso`, {
+        params: { gestion, numeroPreventivo },
+      })
+      .then((r) => r.data.compromiso)
+  },
+
   /** Abre un PDF (autenticado) en otra pestaña */
   async abrirPdf(ruta: string, params: Record<string, unknown> = {}) {
     const ventana = window.open('', '_blank')

@@ -8,7 +8,7 @@ import FechaInput from '@/components/shared/FechaInput.vue'
 import { useC31Store } from '@/stores/c31.store'
 import { extractApiErrorMessage } from '@/utils/http-error'
 import { bs, fechaCorta } from '@/utils/estados'
-import { identificadorC31, type ComprobanteC31 } from '@/types/c31.types'
+import { compromisoC31, identificadorC31, type ComprobanteC31 } from '@/types/c31.types'
 
 const auth = useAuthStore()
 const props = defineProps<{ comprobante: ComprobanteC31; puedeEditar: boolean }>()
@@ -24,6 +24,7 @@ const esArchivado = computed(() => props.comprobante.estadoFisico === 'ARCHIVADO
 const form = reactive({
   tipoC31: 'CON_IMPUTACION',
   numero: '',
+  compromiso: 1 as string | number,
   descripcion: '',
   montoTotal: '' as string | number,
   fechaElaboracion: '',
@@ -49,6 +50,7 @@ function cargar() {
   const c = props.comprobante
   form.tipoC31 = c.tipoC31
   form.numero = identificadorC31(c) ?? ''
+  form.compromiso = compromisoC31(c) ?? 1
   form.descripcion = c.descripcion ?? ''
   form.montoTotal = c.montoTotal ?? ''
   form.fechaElaboracion = c.fechaElaboracion?.slice(0, 10) ?? ''
@@ -80,6 +82,11 @@ async function guardar() {
     error.value = 'El comprobante está archivado: indique qué se está modificando y por qué.'
     return
   }
+  const comp = Number(form.compromiso)
+  if (form.tipoC31 === 'CON_IMPUTACION' && (!Number.isInteger(comp) || comp < 1 || comp > 999)) {
+    error.value = 'El N° de compromiso debe ser un entero entre 1 y 999.'
+    return
+  }
   guardando.value = true
   try {
     if (nuevoBeneficiario.value.trim()) agregar()
@@ -87,6 +94,7 @@ async function guardar() {
     await store.update(props.comprobante.id, {
       tipoC31: form.tipoC31 as ComprobanteC31['tipoC31'],
       numeroPreventivo: form.tipoC31 === 'CON_IMPUTACION' ? numero : undefined,
+      numeroCompromiso: form.tipoC31 === 'CON_IMPUTACION' ? comp : undefined,
       numeroDevengado: form.tipoC31 === 'SIN_IMPUTACION' ? numero : undefined,
       descripcion: form.descripcion.trim() || undefined,
       montoTotal: Number(form.montoTotal) > 0 ? Number(form.montoTotal) : undefined,
@@ -131,6 +139,10 @@ const titulo = 'mb-1 font-semibold text-ink-700 dark:text-ink-200'
             {{ comprobante.tipoC31 === 'CON_IMPUTACION' ? 'N° de preventivo' : 'N° de devengado' }}
           </dt>
           <dd class="break-words">{{ identificadorC31(comprobante) ?? '—' }}</dd>
+        </div>
+        <div v-if="comprobante.tipoC31 === 'CON_IMPUTACION'" class="min-w-0">
+          <dt :class="titulo">N° de compromiso</dt>
+          <dd class="tabular-nums">{{ compromisoC31(comprobante) ?? 1 }}</dd>
         </div>
         <div class="min-w-0">
           <dt :class="titulo">Monto total</dt>
@@ -227,6 +239,18 @@ const titulo = 'mb-1 font-semibold text-ink-700 dark:text-ink-200'
             form.tipoC31 === 'CON_IMPUTACION' ? 'N° de preventivo' : 'N° de devengado'
           }}</label>
           <input v-model="form.numero" type="text" :class="campo" />
+        </div>
+        <div v-if="form.tipoC31 === 'CON_IMPUTACION'">
+          <label :class="etiqueta">N° de compromiso</label>
+          <input
+            v-model.number="form.compromiso"
+            type="number"
+            min="1"
+            max="999"
+            step="1"
+            inputmode="numeric"
+            :class="campo"
+          />
         </div>
         <div>
           <label :class="etiqueta">Monto total (Bs)</label>

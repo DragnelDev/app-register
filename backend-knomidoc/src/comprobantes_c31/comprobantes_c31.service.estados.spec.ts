@@ -293,6 +293,30 @@ describe('ComprobantesC31Service · cambiarEstado (FSM)', () => {
     });
   });
 
+  describe('anulación antes o después de llegar a archivo', () => {
+    it('anulado ya en archivo: deja la carpeta (ubicación) y conserva el folio', async () => {
+      const f = sembrar({
+        estadoFisico: E.ARCHIVADO,
+        numeroFolio: '15',
+        ubicacionFisica: 'Estante 3 / Caja 2',
+      });
+      await cambiar(f.id, 'ANULADO', 'Revertido en SIGEP');
+
+      expect(f.estadoFisico).toBe(E.ANULADO);
+      expect(f.ubicacionFisica).toBeNull();
+      expect(f.numeroFolio).toBe('15');
+    });
+
+    it('anulado antes de llegar a archivo: no toca ubicación ni folio', async () => {
+      const f = sembrar({ estadoFisico: E.EN_REVISION });
+      await cambiar(f.id, 'ANULADO', 'Error de registro');
+
+      expect(f.estadoFisico).toBe(E.ANULADO);
+      expect(f.ubicacionFisica).toBe('Estante 3 / Caja 2');
+      expect(f.numeroFolio).toBe('15');
+    });
+  });
+
   describe('salir del archivo', () => {
     it('EN_ARCHIVO → OBSERVADO lo desvincula de su acta de entrega', async () => {
       const f = sembrar({ estadoFisico: E.EN_ARCHIVO, actaEntregaId: 7 });

@@ -73,6 +73,18 @@ export class ComprobantesC31Controller {
     return this.comprobantesC31Service.findGestiones();
   }
 
+  /** Siguiente N° de compromiso libre para un PREV (lo usa el formulario de registro). */
+  @AbiertoATodosLosPerfiles()
+  @Get('siguiente-compromiso')
+  siguienteCompromiso(
+    @Query('gestion', ParseIntPipe) gestion: number,
+    @Query('numeroPreventivo') numeroPreventivo: string,
+  ) {
+    return this.comprobantesC31Service
+      .siguienteCompromiso(gestion, numeroPreventivo)
+      .then((compromiso) => ({ compromiso }));
+  }
+
   @AbiertoATodosLosPerfiles()
   @Get('pdf')
   async listadoPdf(

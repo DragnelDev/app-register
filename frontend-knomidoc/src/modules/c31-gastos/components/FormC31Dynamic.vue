@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import BeneficiarioSelect from '@/components/shared/BeneficiarioSelect.vue'
-import { computed, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { c31Service } from '@/services/c31.service'
 import MontoInput from '@/components/shared/MontoInput.vue'
 import FechaInput from '@/components/shared/FechaInput.vue'
 import type { ComprobanteC31FormPayload } from '@/types/c31.types'
@@ -16,6 +17,8 @@ const emit = defineEmits<{ submit: [payload: ComprobanteC31FormPayload] }>()
 const form = reactive({
   tipoC31: 'CON_IMPUTACION' as 'CON_IMPUTACION' | 'SIN_IMPUTACION',
   numero: '',
+  /** N° de compromiso (solo con imputación); se propone el siguiente libre */
+  compromiso: '' as string | number,
   descripcion: '',
   montoTotal: '' as string | number,
   fechaElaboracion: '',
@@ -29,6 +32,45 @@ const etiquetaNumero = computed(() =>
   form.tipoC31 === 'CON_IMPUTACION' ? 'N° de Preventivo' : 'N° de Devengado',
 )
 const CODIGO = /^[A-Za-z0-9ÁÉÍÓÚÜÑáéíóúüñ .\/\-_]+$/
+
+// --- N° de compromiso: el sistema propone el siguiente libre y se puede editar ---
+const compromisoEditado = ref(false)
+const ayudaCompromiso = ref('')
+const gestionRegistro = computed(() =>
+  form.fechaElaboracion ? Number(form.fechaElaboracion.slice(0, 4)) : new Date().getFullYear(),
+)
+let temporizador: ReturnType<typeof setTimeout> | undefined
+let consulta = 0
+
+async function proponerCompromiso() {
+  const numero = form.numero.trim()
+  const actual = ++consulta
+  if (form.tipoC31 !== 'CON_IMPUTACION' || !numero || !CODIGO.test(numero)) {
+    ayudaCompromiso.value = ''
+    if (!compromisoEditado.value) form.compromiso = ''
+    return
+  }
+  try {
+    const siguiente = await c31Service.siguienteCompromiso(gestionRegistro.value, numero)
+    if (actual !== consulta) return // llegó una respuesta más nueva
+    ayudaCompromiso.value =
+      siguiente > 1
+        ? `El PREV ${numero} ya tiene ${siguiente - 1} compromiso(s) en ${gestionRegistro.value}; se propone el ${siguiente}.`
+        : ''
+    if (!compromisoEditado.value) form.compromiso = siguiente
+  } catch {
+    // Sin conexión con el servidor: se deja el campo para llenarlo a mano (por defecto 1)
+    if (actual === consulta && !compromisoEditado.value) form.compromiso = 1
+  }
+}
+watch(
+  () => [form.numero, form.tipoC31, gestionRegistro.value],
+  () => {
+    clearTimeout(temporizador)
+    temporizador = setTimeout(proponerCompromiso, 350)
+  },
+)
+onBeforeUnmount(() => clearTimeout(temporizador))
 
 function agregarBeneficiario() {
   const nombre = nuevoBeneficiario.value.trim().replace(/\s+/g, ' ')
@@ -51,7 +93,18 @@ const errores = computed(() => {
   const n = form.numero.trim()
   const monto = String(form.montoTotal).trim()
   const anio = form.fechaElaboracion ? Number(form.fechaElaboracion.slice(0, 4)) : null
+  const comp = String(form.compromiso).trim()
   return {
+    compromiso:
+      form.tipoC31 !== 'CON_IMPUTACION' || !n
+        ? ''
+        : !comp
+          ? 'Indique el N° de compromiso'
+          : !/^\d+$/.test(comp) || Number(comp) < 1
+            ? 'Debe ser un entero de 1 en adelante'
+            : Number(comp) > 999
+              ? 'Máximo 999'
+              : '',
     numero: !n
       ? `Ingrese el ${etiquetaNumero.value.toLowerCase()}`
       : n.length > 50
@@ -103,6 +156,8 @@ function handleSubmit() {
   emit('submit', {
     tipoC31: form.tipoC31,
     numeroPreventivo: form.tipoC31 === 'CON_IMPUTACION' ? numero : undefined,
+    // Sin imputación el compromiso es 1 por defecto (no se envía)
+    numeroCompromiso: form.tipoC31 === 'CON_IMPUTACION' ? Number(form.compromiso) : undefined,
     numeroDevengado: form.tipoC31 === 'SIN_IMPUTACION' ? numero : undefined,
     beneficiarios: beneficiarios.value.length ? [...beneficiarios.value] : undefined,
     descripcion: form.descripcion.trim() || undefined,
@@ -170,6 +225,34 @@ const etiqueta = 'mb-1.5 block text-xs font-semibold text-ink-700 dark:text-ink-
           {{ errores.numero }}
         </p>
       </div>
+      <div v-if="form.tipoC31 === 'CON_IMPUTACION'">
+        <label for="compromiso" :class="etiqueta">
+          N° de compromiso <span class="text-seal-500">*</span>
+        </label>
+        <input
+          id="compromiso"
+          v-model="form.compromiso"
+          type="number"
+          min="1"
+          max="999"
+          step="1"
+          inputmode="numeric"
+          :class="[campo, borde(errores.compromiso)]"
+          @input="compromisoEditado = true"
+        />
+        <p v-if="intentado && errores.compromiso" class="mt-1 text-xs text-red-600">
+          {{ errores.compromiso }}
+        </p>
+        <p v-else-if="ayudaCompromiso" class="mt-1 text-xs text-amber-700 dark:text-amber-300">
+          {{ ayudaCompromiso }}
+        </p>
+        <p v-else class="mt-1 text-xs text-ink-400 dark:text-ink-500">
+          1, 2, 3… El mismo PREV puede repetirse con otro compromiso.
+        </p>
+      </div>
+      <p v-else class="self-end pb-2 text-xs text-ink-400 dark:text-ink-500">
+        Sin imputación: el compromiso es 1 por defecto.
+      </p>
     </div>
 
     <div>

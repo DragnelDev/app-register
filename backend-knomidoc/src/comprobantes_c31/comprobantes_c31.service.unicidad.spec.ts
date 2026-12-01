@@ -5,7 +5,8 @@
  *   - Cada N° de PREVENTIVO es único dentro de una GESTIÓN.
  *   - Cada N° de DEVENGADO es único dentro de una GESTIÓN (correlativo propio).
  *   - La comparación ignora mayúsculas/minúsculas.
- *   - Un comprobante ANULADO libera su número.
+ *   - Un comprobante ANULADO NO libera su número.
+ *   - PREV: único por N° + N° de compromiso (1, 2, 3…); DEV: compromiso 1 fijo.
  *   - El mismo N° puede existir en gestiones distintas.
  *
  * NOTA: el modelo no tiene un campo `tipo_gasto`. El "tipo" es `tipoC31`
@@ -56,7 +57,7 @@ describe('ComprobantesC31Service · unicidad por gestión', () => {
 
       await expect(crearPrev('8', 2026)).rejects.toThrow(ConflictException);
       await expect(crearPrev('8', 2026)).rejects.toThrow(
-        /preventivo 8 en la gestión 2026/,
+        /preventivo 8 y compromiso 1 en la gestión 2026/,
       );
       // El duplicado no se persistió
       expect(ctx.db.filas).toHaveLength(1);
@@ -100,14 +101,56 @@ describe('ComprobantesC31Service · unicidad por gestión', () => {
       await expect(crearDev('5', 2027)).resolves.toBeDefined();
     });
 
-    it('un comprobante ANULADO libera su número para reutilizarlo', async () => {
+    it('un comprobante ANULADO NO libera su número: sigue ocupado', async () => {
       const original = await crearPrev('8');
-      await expect(crearPrev('8')).rejects.toThrow(ConflictException);
-
       original.estadoFisico = EstadoFisicoC31.ANULADO;
 
-      await expect(crearPrev('8')).resolves.toBeDefined();
+      await expect(crearPrev('8')).rejects.toThrow(ConflictException);
+      expect(ctx.db.filas).toHaveLength(1);
+    });
+
+    it('el mismo PREV con distinto N° de compromiso SÍ se permite', async () => {
+      await crearPrev('8');
+      const dos = await service.create(
+        { numeroPreventivo: '8', numeroCompromiso: 2, gestion: 2026 } as any,
+        admin,
+      );
+      expect(dos.preventivos?.[0].numeroCompromiso).toBe(2);
       expect(ctx.db.filas).toHaveLength(2);
+    });
+
+    it('rechaza el mismo PREV + mismo compromiso', async () => {
+      await crearPrev('8');
+      await expect(
+        service.create(
+          { numeroPreventivo: '8', numeroCompromiso: 1, gestion: 2026 } as any,
+          admin,
+        ),
+      ).rejects.toThrow(/compromiso 1/);
+    });
+
+    it('sin compromiso asume 1 (el doble envío sigue siendo 409) y sugiere el siguiente libre', async () => {
+      await crearPrev('8');
+      await expect(crearPrev('8')).rejects.toThrow(
+        /Siguiente compromiso libre: 2/,
+      );
+    });
+
+    it('el siguiente compromiso cuenta también los anulados', async () => {
+      const a = await crearPrev('8');
+      a.estadoFisico = EstadoFisicoC31.ANULADO;
+      expect(await service.siguienteCompromiso(2026, '8')).toBe(2);
+      expect(await service.siguienteCompromiso(2026, '99')).toBe(1);
+      expect(await service.siguienteCompromiso(2027, '8')).toBe(1);
+    });
+
+    it('en sin imputación el compromiso es siempre 1 y no existe en el devengado', async () => {
+      const d = await service.create(
+        { numeroDevengado: '5', numeroCompromiso: 4, gestion: 2026 } as any,
+        admin,
+      );
+      expect(d.tipoC31).toBe(TipoC31.SIN_IMPUTACION);
+      expect(d.preventivos ?? []).toHaveLength(0);
     });
 
     it('deduce la gestión de la fecha de elaboración cuando no se envía', async () => {
@@ -158,7 +201,7 @@ describe('ComprobantesC31Service · unicidad por gestión', () => {
 
       await expect(
         service.update(a.id as number, { numeroPreventivo: '9' } as any, admin),
-      ).rejects.toThrow(/preventivo 9 en la gestión 2026/);
+      ).rejects.toThrow(/preventivo 9 y compromiso 1 en la gestión 2026/);
     });
 
     it('permite "guardar" el propio número (se excluye a sí mismo de la búsqueda)', async () => {

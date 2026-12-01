@@ -4,6 +4,8 @@ export interface C31Preventivo {
   id?: string
   comprobanteId?: string
   numeroPreventivo: string
+  /** 1, 2, 3…: el mismo PREV puede repetirse con distinto compromiso */
+  numeroCompromiso?: number
 }
 
 export interface C31Devengado {
@@ -97,6 +99,12 @@ export function numeroDevengadoC31(c: ConIdentificadores): string | undefined {
   return devengadosC31(c).join(' / ') || undefined
 }
 
+/** N° de compromiso (solo con imputación); en los demás tipos es 1 por defecto. */
+export function compromisoC31(c: ConIdentificadores): number | undefined {
+  const lista = (c.preventivos ?? []).map((p) => p.numeroCompromiso ?? 1)
+  return lista.length ? Math.min(...lista) : undefined
+}
+
 /** Identificador del comprobante: "3 / 7", "45", o "12 · Dev. 45" si vienen juntos. */
 export function identificadorC31(c: ConIdentificadores): string | undefined {
   const prev = numeroPreventivoC31(c)
@@ -133,6 +141,8 @@ export interface ComprobanteC31FormPayload {
   observaciones?: string | null
   // Un solo identificador por comprobante, según tipoC31.
   numeroPreventivo?: string
+  /** Solo con imputación; si se omite se asume 1 (el formulario propone el siguiente libre) */
+  numeroCompromiso?: number
   numeroDevengado?: string
   beneficiarios?: string[]
   /** Obligatorio al modificar un comprobante ya archivado */
@@ -156,7 +166,14 @@ export interface C31Adjunto {
 export const esDigitalizado = (c: { archivoAdjuntoUrl?: string | null }): boolean =>
   Boolean(c.archivoAdjuntoUrl)
 
+export type OrdenC31 = 'numero' | 'fecha' | 'monto' | 'estado' | 'gestion' | 'creacion'
+
 export interface C31FilterState {
+  /** Campo y sentido del orden (lo resuelve el servidor sobre TODO el resultado) */
+  ordenarPor?: OrdenC31
+  order?: 'ASC' | 'DESC'
+  /** N° de compromiso exacto (solo gasto con imputación) */
+  numeroCompromiso?: number | ''
   /** Búsqueda libre (varios campos) */
   search?: string
   /** Detalle / glosa del gasto: "combustible", "pasajes"... */

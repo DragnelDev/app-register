@@ -109,6 +109,10 @@ function alEscribirBeneficiario(v: string) {
 }
 
 function apply() {
+  // Compromiso: solo enteros de 1 a 999; cualquier otra cosa se ignora
+  const comp = Number(local.numeroCompromiso)
+  local.numeroCompromiso =
+    local.numeroCompromiso !== '' && Number.isInteger(comp) && comp >= 1 && comp <= 999 ? comp : ''
   emit('update:modelValue', { ...local })
 }
 
@@ -118,6 +122,7 @@ function reset() {
     detalle: '',
     beneficiarioId: '',
     numeroPreventivo: '',
+    numeroCompromiso: '',
     estadoFisico: '',
     fechaDesde: '',
     fechaHasta: '',
@@ -191,6 +196,22 @@ const etiqueta = 'mb-1 block text-xs font-medium text-ink-500'
           type="text"
           inputmode="numeric"
           :placeholder="local.tipoC31 ? 'Opcional' : 'Busca en PREV y DEV'"
+          :class="campo"
+        />
+      </div>
+
+      <!-- N° de compromiso: solo existe en gasto con imputación -->
+      <div v-if="local.tipoC31 !== 'SIN_IMPUTACION'" class="w-28">
+        <label :class="etiqueta" for="c31-comp">N° compromiso</label>
+        <input
+          id="c31-comp"
+          v-model.number="local.numeroCompromiso"
+          type="number"
+          min="1"
+          max="999"
+          step="1"
+          inputmode="numeric"
+          placeholder="Todos"
           :class="campo"
         />
       </div>

@@ -7,6 +7,16 @@ import { ESTADOS_FISICO_C31 } from '../entities/comprobantes_c31.entity';
 const ESTADOS_FISICO: string[] = ESTADOS_FISICO_C31;
 const TIPOS_C31 = ['CON_IMPUTACION', 'SIN_IMPUTACION'];
 
+export const ORDENES_LISTADO = [
+  'numero',
+  'fecha',
+  'monto',
+  'estado',
+  'gestion',
+  'creacion',
+] as const;
+export type OrdenListadoC31 = (typeof ORDENES_LISTADO)[number];
+
 const vacioAUndefined = ({ value }: { value: unknown }): unknown =>
   value === '' ? undefined : value;
 
@@ -119,6 +129,27 @@ export class FilterComprobantesC31Dto extends PaginationQueryDto {
   @Transform(vacioAUndefined, { toClassOnly: true })
   @IsString()
   numeroPreventivo?: string;
+
+  @ApiPropertyOptional({
+    example: 2,
+    description:
+      'N° de compromiso (solo gasto con imputación). Coincidencia exacta.',
+  })
+  @IsOptional()
+  @Transform(numeroOUndefined, { toClassOnly: true })
+  @Type(() => Number)
+  @IsInt()
+  numeroCompromiso?: number;
+
+  @ApiPropertyOptional({
+    enum: ORDENES_LISTADO,
+    description:
+      'Campo de orden del listado. `numero` ordena por el N° de PREV/DEV como número (2 antes que 10) y luego por compromiso; el sentido lo da `order`.',
+  })
+  @IsOptional()
+  @Transform(vacioAUndefined, { toClassOnly: true })
+  @IsIn(ORDENES_LISTADO)
+  ordenarPor?: OrdenListadoC31;
 
   @ApiPropertyOptional({ description: 'Depósito donde está archivado' })
   @IsOptional()

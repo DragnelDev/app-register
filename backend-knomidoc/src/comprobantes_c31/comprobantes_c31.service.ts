@@ -237,8 +237,11 @@ export class ComprobantesC31Service {
   }
 
   /**
-   * Cada N° de preventivo / devengado reserva su correlativo: no puede repetirse
-   * en otro comprobante de la misma gestión (los anulados liberan el número).
+   * Reglas de unicidad (dentro de una gestión):
+   *  - PREVENTIVO: único por N° + N° de compromiso. El mismo PREV puede estar en
+   *    dos comprobantes si llevan compromisos distintos (1, 2, 3...).
+   *  - DEVENGADO: único por N° (su compromiso es siempre 1).
+   * Un comprobante anulado/revertido NO libera su número: sigue ocupado.
    */
   private async validarIdentificadoresUnicos(
     manager: EntityManager,
@@ -246,37 +249,57 @@ export class ComprobantesC31Service {
     devengados: string[],
     gestion: number,
     excluirId?: number,
+    compromiso = 1,
   ) {
-    const revisar = async (
-      numeros: string[],
-      relacion: 'c.preventivos' | 'c.devengados',
-      columna: string,
-      etiqueta: string,
-    ) => {
-      for (const numero of numeros) {
-        const qb = manager
-          .createQueryBuilder(ComprobantesC31, 'c')
-          .innerJoin(relacion, 'i')
-          .where('c.gestion = :gestion', { gestion })
-          .andWhere('c.estado_fisico <> :anulado', {
-            anulado: EstadoFisicoC31.ANULADO,
-          })
-          .andWhere(`UPPER(i.${columna}) = UPPER(:numero)`, { numero });
-        if (excluirId) qb.andWhere('c.id <> :excluirId', { excluirId });
-        if (await qb.getExists()) {
-          throw new ConflictException(
-            `Ya existe un comprobante con el N° de ${etiqueta} ${numero} en la gestión ${gestion}`,
-          );
-        }
+    for (const numero of preventivos) {
+      const qb = manager
+        .createQueryBuilder(ComprobantesC31, 'c')
+        .innerJoin('c.preventivos', 'i')
+        .where('c.gestion = :gestion', { gestion })
+        .andWhere('UPPER(i.numero_preventivo) = UPPER(:numero)', { numero })
+        .andWhere('i.numero_compromiso = :compromiso', { compromiso });
+      if (excluirId) qb.andWhere('c.id <> :excluirId', { excluirId });
+      if (await qb.getExists()) {
+        const libre = await this.siguienteCompromiso(gestion, numero, manager);
+        throw new ConflictException(
+          `Ya existe un comprobante con el N° de preventivo ${numero} y compromiso ${compromiso} en la gestión ${gestion} (los anulados también ocupan su número). Siguiente compromiso libre: ${libre}`,
+        );
       }
-    };
-    await revisar(
-      preventivos,
-      'c.preventivos',
-      'numero_preventivo',
-      'preventivo',
-    );
-    await revisar(devengados, 'c.devengados', 'numero_devengado', 'devengado');
+    }
+    for (const numero of devengados) {
+      const qb = manager
+        .createQueryBuilder(ComprobantesC31, 'c')
+        .innerJoin('c.devengados', 'i')
+        .where('c.gestion = :gestion', { gestion })
+        .andWhere('UPPER(i.numero_devengado) = UPPER(:numero)', { numero });
+      if (excluirId) qb.andWhere('c.id <> :excluirId', { excluirId });
+      if (await qb.getExists()) {
+        throw new ConflictException(
+          `Ya existe un comprobante con el N° de devengado ${numero} en la gestión ${gestion} (los anulados también ocupan su número)`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Siguiente N° de compromiso libre para un PREV en una gestión (1 si es el
+   * primero). Cuenta también los anulados, porque conservan su número.
+   */
+  async siguienteCompromiso(
+    gestion: number,
+    numeroPreventivo: string,
+    manager?: EntityManager,
+  ): Promise<number> {
+    const numero = numeroPreventivo?.trim();
+    if (!numero) return 1;
+    const fila = await (manager ?? this.dataSource.manager)
+      .createQueryBuilder(C31Preventivo, 'p')
+      .innerJoin('p.comprobante', 'c')
+      .select('COALESCE(MAX(p.numero_compromiso), 0)', 'maximo')
+      .where('c.gestion = :gestion', { gestion })
+      .andWhere('UPPER(p.numero_preventivo) = UPPER(:numero)', { numero })
+      .getRawOne<{ maximo: string }>();
+    return Number(fila?.maximo ?? 0) + 1;
   }
 
   /** Mantiene actas_entrega_tesoreria.cantidad_comprobantes = comprobantes vinculados. */
@@ -313,11 +336,18 @@ export class ComprobantesC31Service {
       : EstadoFisicoC31.EN_TRAMITE;
 
     return this.dataSource.transaction(async (manager) => {
+      // Compromiso: solo en gasto con imputación. El formulario propone el siguiente
+      // libre (GET siguiente-compromiso) y lo envía; sin dato se asume 1, así un
+      // doble envío del mismo PREV sigue rechazándose en vez de crear un compromiso 2.
+      const compromiso =
+        tipoC31 === TipoC31.CON_IMPUTACION ? (dto.numeroCompromiso ?? 1) : 1;
       await this.validarIdentificadoresUnicos(
         manager,
         preventivos,
         devengados,
         gestion,
+        undefined,
+        compromiso,
       );
 
       const catalogo = await this.beneficiariosService.catalogar(
@@ -340,7 +370,10 @@ export class ComprobantesC31Service {
         observaciones: dto.observaciones,
         creadoPorId: usuario.id,
         preventivos: preventivos.map((numeroPreventivo) =>
-          manager.create(C31Preventivo, { numeroPreventivo }),
+          manager.create(C31Preventivo, {
+            numeroPreventivo,
+            numeroCompromiso: compromiso,
+          }),
         ),
         devengados: devengados.map((numeroDevengado) =>
           manager.create(C31Devengado, { numeroDevengado }),
@@ -466,6 +499,17 @@ export class ComprobantesC31Service {
       qb.andWhere(donde, { numero: `%${escaparLike(numero)}%` });
     }
 
+    // N° de compromiso: solo existe en gasto con imputación (en los demás es 1)
+    if (query.numeroCompromiso !== undefined) {
+      const enPrev = `EXISTS (SELECT 1 FROM c31_preventivos pc WHERE pc.comprobante_id = c.id AND pc.numero_compromiso = :compromiso)`;
+      qb.andWhere(
+        query.numeroCompromiso === 1
+          ? `(${enPrev} OR c.tipoC31 = 'SIN_IMPUTACION')`
+          : enPrev,
+        { compromiso: query.numeroCompromiso },
+      );
+    }
+
     // Ubicación física: depósito > estante > carpeta
     if (query.depositoId || query.estanteId || query.carpetaId) {
       const condiciones: string[] = [];
@@ -515,16 +559,57 @@ export class ComprobantesC31Service {
     return qb;
   }
 
+  /** Orden por N° de PREV/DEV leído como número ("2" antes que "10"); el texto desempata. */
+  private static readonly SQL_ORDEN_NUMERO = `(SELECT MIN(NULLIF(regexp_replace(x.n, '[^0-9]', '', 'g'), '')::bigint)
+      FROM (SELECT numero_preventivo AS n FROM c31_preventivos WHERE comprobante_id = c.id
+            UNION ALL SELECT numero_devengado FROM c31_devengados WHERE comprobante_id = c.id) x)`;
+  private static readonly SQL_ORDEN_COMPROMISO = `(SELECT MIN(numero_compromiso) FROM c31_preventivos WHERE comprobante_id = c.id)`;
+
   async findAll(
     query: FilterComprobantesC31Dto,
     usuario?: Usuario,
   ): Promise<PaginatedResponseDto<ComprobantesC31>> {
     const page = query.page ?? 1;
     const pageSize = query.pageSize ?? 10;
+    const sentido = query.order === 'ASC' ? 'ASC' : 'DESC';
     const qb = this.construirConsultaFiltrada(query, usuario);
 
+    // Orden por N°: se resuelve primero en una consulta liviana de ids (sin los
+    // joins de carga) y luego se cargan esas filas conservando ese orden.
+    if (query.ordenarPor === 'numero') {
+      const total = await qb.getCount();
+      const filas = await qb
+        .clone()
+        .select('c.id', 'id')
+        .addSelect(ComprobantesC31Service.SQL_ORDEN_NUMERO, 'orden_numero')
+        .addSelect(ComprobantesC31Service.SQL_ORDEN_COMPROMISO, 'orden_comp')
+        .groupBy('c.id')
+        .orderBy('orden_numero', sentido, 'NULLS LAST')
+        .addOrderBy('orden_comp', sentido, 'NULLS LAST')
+        .addOrderBy('c.id', sentido)
+        .offset(paginationSkip(page, pageSize))
+        .limit(pageSize)
+        .getRawMany<{ id: number }>();
+      const ids = filas.map((f) => Number(f.id));
+      const cargados = ids.length
+        ? await this.repo.find({ where: { id: In(ids) }, relations: RELATIONS })
+        : [];
+      const porId = new Map(cargados.map((c) => [Number(c.id), c]));
+      const data = ids
+        .map((i) => porId.get(i))
+        .filter((c): c is ComprobantesC31 => Boolean(c));
+      return new PaginatedResponseDto(data, total, page, pageSize);
+    }
+
+    const campo: Record<string, string> = {
+      fecha: 'c.fechaElaboracion',
+      monto: 'c.montoTotal',
+      estado: 'c.estadoFisico',
+      gestion: 'c.gestion',
+      creacion: 'c.fechaCreacion',
+    };
     const [data, total] = await qb
-      .orderBy('c.fechaCreacion', query.order ?? 'DESC')
+      .orderBy(campo[query.ordenarPor ?? 'creacion'], sentido)
       .addOrderBy('c.id', 'DESC')
       .skip(paginationSkip(page, pageSize))
       .take(pageSize)
@@ -694,8 +779,17 @@ export class ComprobantesC31Service {
         ? this.derivarTipo(prevFinal, devFinal)
         : comprobante.tipoC31;
     const gestionFinal = dto.gestion ?? comprobante.gestion;
+    const compromisoActual =
+      comprobante.preventivos?.[0]?.numeroCompromiso ?? 1;
+    const compromisoFinal =
+      tipoFinal === TipoC31.CON_IMPUTACION
+        ? (dto.numeroCompromiso ?? compromisoActual)
+        : 1;
+    const cambiaCompromiso =
+      dto.numeroCompromiso !== undefined &&
+      compromisoFinal !== compromisoActual;
     const cambiaIdentificador =
-      enviaPrev || enviaDev || dto.gestion !== undefined;
+      enviaPrev || enviaDev || dto.gestion !== undefined || cambiaCompromiso;
     const nombresNuevos = await this.nombresBeneficiarios(dto);
     if (nombresNuevos !== undefined) {
       if (nombresNuevos.length === 0) {
@@ -713,6 +807,7 @@ export class ComprobantesC31Service {
           devFinal,
           gestionFinal as number,
           id,
+          compromisoFinal,
         );
       }
 
@@ -782,11 +877,19 @@ export class ComprobantesC31Service {
             prevFinal.map((numeroPreventivo) =>
               manager.create(C31Preventivo, {
                 numeroPreventivo,
+                numeroCompromiso: compromisoFinal,
                 comprobante: { id } as ComprobantesC31,
               }),
             ),
           );
         }
+      }
+      if (!enviaPrev && cambiaCompromiso) {
+        await manager.update(
+          C31Preventivo,
+          { comprobante: { id } },
+          { numeroCompromiso: compromisoFinal },
+        );
       }
       if (enviaDev) {
         await manager.delete(C31Devengado, { comprobante: { id } });
@@ -1008,6 +1111,15 @@ export class ComprobantesC31Service {
           );
         }
         cambios.observaciones = `Anulado: ${motivo}`;
+        // Anulado estando en archivo: deja la carpeta y conserva el N° de folio
+        if (
+          actual === EstadoFisicoC31.EN_ARCHIVO ||
+          actual === EstadoFisicoC31.ARCHIVADO ||
+          actual === EstadoFisicoC31.NO_ENCONTRADO
+        ) {
+          await manager.delete(C31CarpetasUbicacion, { comprobante: { id } });
+          cambios.ubicacionFisica = null;
+        }
         // Los pagos que seguían pendientes quedan sin efecto con el comprobante
         await manager.update(
           C31Pago,

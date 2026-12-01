@@ -14,6 +14,7 @@ import {
   Matches,
   Max,
   MaxLength,
+  Min,
   MinLength,
 } from 'class-validator';
 
@@ -172,6 +173,20 @@ export class CreateComprobantesC31Dto {
       'El N° de preventivo solo admite letras, números, espacios y . / - _',
   })
   readonly numeroPreventivo?: string;
+
+  @ApiPropertyOptional({
+    example: 2,
+    description:
+      'N° de compromiso (solo gasto con imputación). Si no se envía, el sistema asigna el siguiente libre para ese PREV. En sin imputación siempre es 1.',
+  })
+  @IsOptional()
+  @Transform(({ value }): unknown =>
+    value === '' || value === null ? undefined : Number(value),
+  )
+  @IsInt({ message: 'El N° de compromiso debe ser un número entero' })
+  @Min(1, { message: 'El N° de compromiso debe ser 1 o mayor' })
+  @Max(999, { message: 'El N° de compromiso no puede superar 999' })
+  readonly numeroCompromiso?: number;
 
   @ApiPropertyOptional({
     example: 'DEV-2026-0001',

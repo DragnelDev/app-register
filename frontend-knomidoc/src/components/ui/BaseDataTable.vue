@@ -15,6 +15,10 @@ interface Props {
   emptyMessage?: string
   page?: number
   totalPages?: number
+  /** Orden resuelto por el servidor (sobre todo el resultado, no solo la página visible) */
+  serverSort?: boolean
+  sortBy?: string | null
+  sortDir?: 'asc' | 'desc'
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -22,28 +26,39 @@ const props = withDefaults(defineProps<Props>(), {
   emptyMessage: 'No se encontraron registros.',
   page: 1,
   totalPages: 1,
+  serverSort: false,
+  sortBy: null,
+  sortDir: 'asc',
 })
 
 const emit = defineEmits<{
   'update:page': [value: number]
   'row-click': [row: T]
+  'update:sort': [key: string, dir: 'asc' | 'desc']
 }>()
 
-const sortKey = ref<string | null>(null)
-const sortAsc = ref(true)
+const localKey = ref<string | null>(null)
+const localAsc = ref(true)
+const sortKey = computed(() => (props.serverSort ? props.sortBy : localKey.value))
+const sortAsc = computed(() => (props.serverSort ? props.sortDir === 'asc' : localAsc.value))
 
 function toggleSort(column: DataTableColumn<T>) {
   if (!column.sortable) return
-  if (sortKey.value === column.key) {
-    sortAsc.value = !sortAsc.value
+  if (props.serverSort) {
+    const asc = sortKey.value === column.key ? !sortAsc.value : true
+    emit('update:sort', column.key, asc ? 'asc' : 'desc')
+    return
+  }
+  if (localKey.value === column.key) {
+    localAsc.value = !localAsc.value
   } else {
-    sortKey.value = column.key
-    sortAsc.value = true
+    localKey.value = column.key
+    localAsc.value = true
   }
 }
 
 const sortedRows = computed(() => {
-  if (!sortKey.value) return props.rows
+  if (props.serverSort || !sortKey.value) return props.rows
   const key = sortKey.value
   return [...props.rows].sort((a, b) => {
     const av = a[key]
@@ -65,15 +80,38 @@ const sortedRows = computed(() => {
               v-for="column in columns"
               :key="column.key"
               class="table-header-cell"
-              :class="{ 'cursor-pointer select-none': column.sortable }"
-              @click="toggleSort(column)"
+              :class="{ 'select-none': column.sortable }"
+              :aria-sort="
+                column.sortable && sortKey === column.key
+                  ? sortAsc
+                    ? 'ascending'
+                    : 'descending'
+                  : column.sortable
+                    ? 'none'
+                    : undefined
+              "
             >
-              <span class="inline-flex items-center gap-1">
+              <button
+                v-if="column.sortable"
+                type="button"
+                class="inline-flex items-center gap-1 hover:text-seal-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-seal-500 dark:hover:text-seal-300"
+                :title="`Ordenar por ${column.label}`"
+                @click="toggleSort(column)"
+              >
                 {{ column.label }}
-                <span v-if="column.sortable && sortKey === column.key">
-                  {{ sortAsc ? '↑' : '↓' }}
-                </span>
-              </span>
+                <i
+                  class="fa-solid text-[10px]"
+                  :class="
+                    sortKey === column.key
+                      ? sortAsc
+                        ? 'fa-arrow-up-1-9'
+                        : 'fa-arrow-down-9-1'
+                      : 'fa-sort opacity-40'
+                  "
+                  aria-hidden="true"
+                />
+              </button>
+              <span v-else>{{ column.label }}</span>
             </th>
             <th v-if="$slots.actions" class="table-header-cell text-right">Acciones</th>
           </tr>

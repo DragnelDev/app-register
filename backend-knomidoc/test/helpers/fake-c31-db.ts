@@ -6,8 +6,8 @@
  * modo que las reglas de negocio se ejecutan contra datos reales en memoria.
  *
  *  - Unicidad: `createQueryBuilder(...).getExists()` evalúa la misma condición
- *    que el SQL real (misma gestión, mismo N° sin distinguir mayúsculas, estado
- *    distinto de ANULADO, excluyendo opcionalmente el propio id).
+ *    que el SQL real (misma gestión, mismo N° sin distinguir mayúsculas, mismo
+ *    compromiso en preventivos, anulados incluidos, excluyendo opcionalmente el propio id).
  *  - Conteos de ubicación y pagos se controlan desde `db.ubicaciones` y `db.pagos`.
  */
 import { ComprobantesC31 } from '../../src/comprobantes_c31/entities/comprobantes_c31.entity';
@@ -42,14 +42,17 @@ function consultaUnicidad(db: FakeC31Db) {
     where: (_sql: string, p: any) => (Object.assign(st.params, p), qb),
     andWhere: (_sql: string, p: any) => (Object.assign(st.params, p), qb),
     getExists: async () => {
-      const { gestion, anulado, numero, excluirId } = st.params;
+      const { gestion, numero, excluirId, compromiso } = st.params;
       return db.filas.some((f) => {
-        if (f.gestion !== gestion || f.estadoFisico === anulado) return false;
+        // Los anulados NO liberan su número: se comparan igual que el resto
+        if (f.gestion !== gestion) return false;
         if (excluirId !== undefined && f.id === excluirId) return false;
-        const lista: string[] =
-          st.relacion === 'c.preventivos'
-            ? (f.preventivos ?? []).map((p: any) => p.numeroPreventivo)
-            : (f.devengados ?? []).map((d: any) => d.numeroDevengado);
+        const esPrev = st.relacion === 'c.preventivos';
+        const lista: string[] = esPrev
+          ? (f.preventivos ?? [])
+              .filter((p: any) => (p.numeroCompromiso ?? 1) === compromiso)
+              .map((p: any) => p.numeroPreventivo)
+          : (f.devengados ?? []).map((d: any) => d.numeroDevengado);
         return lista.some(
           (n) => n.toUpperCase() === String(numero).toUpperCase(),
         );
@@ -143,6 +146,29 @@ export function crearFakeC31Db() {
 
     createQueryBuilder: (entidad: unknown) => {
       if (entidad === ComprobantesC31) return consultaUnicidad(db);
+      // Máximo N° de compromiso de un PREV en una gestión (siguienteCompromiso)
+      if (entidad === C31Preventivo) {
+        const params: Record<string, any> = {};
+        const q: any = {
+          innerJoin: () => q,
+          select: () => q,
+          where: (_s: string, p: any) => (Object.assign(params, p), q),
+          andWhere: (_s: string, p: any) => (Object.assign(params, p), q),
+          getRawOne: async () => {
+            const maximos = db.filas
+              .filter((f) => f.gestion === params.gestion)
+              .flatMap((f) => f.preventivos ?? [])
+              .filter(
+                (pv: any) =>
+                  pv.numeroPreventivo.toUpperCase() ===
+                  String(params.numero).toUpperCase(),
+              )
+              .map((pv: any) => pv.numeroCompromiso ?? 1);
+            return { maximo: String(Math.max(0, ...maximos)) };
+          },
+        };
+        return q;
+      }
       // Consulta de "suma de pagos" (solo se usa al cambiar el monto)
       const qb: any = {
         select: () => qb,
